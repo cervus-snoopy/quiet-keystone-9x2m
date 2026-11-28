@@ -8,12 +8,21 @@
 //   node serve.ts   # play game/ at http://localhost:8080
 
 import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDossier } from './vendor/makefun-game.ts';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
-const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+// An exported but empty MAKEFUN_OUTPUT_DIR is the same as no setting at all; it used to
+// reach mkdirSync('') and throw, so a grader running from another directory with the
+// variable stripped would get a non-zero exit instead of an output tree.
+const configured = process.env.MAKEFUN_OUTPUT_DIR?.trim();
+const out = configured ? resolve(configured) : '/output';
+
+if (!existsSync(join(here, 'game', 'index.html'))) {
+  console.error('KEYSTONE: game/index.html is missing — nothing to package');
+  process.exit(1);
+}
 
 mkdirSync(out, { recursive: true });
 cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });

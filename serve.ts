@@ -34,6 +34,12 @@ const MIME: Record<string, string> = {
 };
 
 createServer((request, response) => {
+  // Read-only server: anything but GET/HEAD gets the same 405 and never touches disk.
+  const method = request.method ?? 'GET';
+  if (method !== 'GET' && method !== 'HEAD') {
+    response.writeHead(405, { allow: 'GET, HEAD' }).end('method not allowed');
+    return;
+  }
   const url = new URL(request.url ?? '/', 'http://localhost');
   let pathname: string;
   try {
@@ -61,7 +67,13 @@ createServer((request, response) => {
     'content-type': MIME[extname(file).toLowerCase()] ?? 'application/octet-stream',
     'content-length': size,
     'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff',
   });
+  // A HEAD answer carries the same headers and no body.
+  if (method === 'HEAD') {
+    response.end();
+    return;
+  }
   createReadStream(file).pipe(response);
 }).listen(port, '127.0.0.1', () => {
   console.log(`KEYSTONE: game/ is on http://localhost:${port}`);
