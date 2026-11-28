@@ -22,6 +22,7 @@ const audio = createAudio();
 game.setAudio(audio);
 game.setView(renderer.view().w, renderer.view().h);
 window.__keystone = game;
+document.title = `KEYSTONE — seed ${seed}`;
 
 function restart() {
   game.reset();
@@ -84,7 +85,12 @@ function runGame() {
     }
 
     const canAct = game.run.mode === MODE_PLAY;
-    while (accumulator >= STEP) {
+    // A backgrounded tab hands back one huge delta. The accumulator is already clamped
+    // per frame; the step count is capped too so a slow machine cannot fall into a
+    // spiral of catch-up steps it will never finish.
+    let steps = 0;
+    while (accumulator >= STEP && steps < 8) {
+      steps += 1;
       game.step(STEP, {
         move: canAct ? actions.move : 0,
         jump: canAct ? actions.jump : false,
@@ -98,6 +104,7 @@ function runGame() {
       });
       accumulator -= STEP;
     }
+    if (steps >= 8) accumulator = 0;
     renderer.draw(game);
   }
 

@@ -36,6 +36,25 @@ function overlapCells(player) {
 }
 
 /**
+ * Lift a body out of solid rock. A block that lands on the climber, or a wall placed
+ * where they stand, can leave them embedded; a body inside a tile has no face to mine,
+ * so without this a run could be lost to geometry rather than to a decision.
+ */
+export function unstick(player, world) {
+  for (let i = 0; i < 3; i += 1) {
+    const cells = overlapCells(player);
+    const stuck =
+      world.solid(cells.x0, cells.y0) ||
+      world.solid(cells.x1, cells.y0) ||
+      world.solid(cells.x0, cells.y1) ||
+      world.solid(cells.x1, cells.y1);
+    if (!stuck) return i > 0;
+    player.y -= 1;
+  }
+  return true;
+}
+
+/**
  * Move the player for one step. Returns the speed it hit the ground with (0 when it did
  * not land) so the game can charge fall damage, and whether it is standing on rock.
  */
@@ -121,6 +140,7 @@ export function stepPlayer(player, world, dt, move, jump) {
   } else {
     player.coyote = Math.max(0, player.coyote - dt);
   }
+  if (unstick(player, world)) player.vy = Math.min(0, player.vy);
   return impact;
 }
 

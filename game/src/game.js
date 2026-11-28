@@ -2,7 +2,7 @@
 // read the supports, find three crystal pockets, then raise a stable way to the vault
 // shrine and fill its notch. Mining a crystal is the only way to earn the keystone;
 // the shrine only accepts it once all three are in hand.
-import { AIR, BEAM, BLOCKS, CRYSTAL, GNEISS, KEYSTONE, MAX_HP, REACH, TILE, VAULTSTONE } from './config.js';
+import { AIR, BEAM, BLOCKS, CRYSTAL, FALL_DAMAGE_CAP, FALL_DAMAGE_THRESHOLD, GNEISS, KEYSTONE, MAX_HP, REACH, TELL_SECONDS, TILE, VAULTSTONE } from './config.js';
 import { createDebris, createPlayer, stepDebris, stepPlayer } from './physics.js';
 import { createStructure } from './structure.js';
 import { createWorld } from './world.js';
@@ -34,6 +34,7 @@ export function createGame(seed) {
     screenFlash: 0,
     structure: null,
     collapseTimers: new Map(),
+    telegraph: new Map(),
     audio: null,
   };
 
@@ -51,6 +52,8 @@ export function createGame(seed) {
     game.vaultSeen = false;
     game.structure = createStructure(game.world);
     game.collapseTimers = new Map();
+    game.telegraph = new Map();
+    game.lastFailWarning = 0;
     game.screenFlash = 0;
     game.run = {
       mode: MODE_TITLE,
@@ -168,13 +171,24 @@ export function createGame(seed) {
     if (!structure) return;
     structure.recompute();
     const failing = new Set(structure.failingCells().map(([x, y]) => y * game.world.width + x));
-    // A block that just lost its support keeps its grace period; a block that found
-    // support again (you braced it) loses its timer and stops shaking.
+    // A block that just lost its support starts (or keeps) its warning; a block that
+    // found support again (you braced it) loses its warning and stops shaking.
     for (const key of [...game.collapseTimers.keys()]) {
-      if (!failing.has(key)) game.collapseTimers.delete(key);
+      if (!failing.has(key)) {
+        game.collapseTimers.delete(key);
+        game.telegraph.delete(key);
+      }
     }
     for (const key of failing) {
-      if (!game.collapseTimers.has(key)) game.collapseTimers.set(key, 1.15 + ((key * 7) % 23) / 40);
+      if (!game.collapseTimers.has(key)) {
+        const total = TELL_SECONDS + ((key * 7) % 23) / 40;
+        game.collapseTimers.set(key, total);
+        game.telegraph.set(key, { total, creak: false, dust: 0 });
+        const x = key % game.world.width;
+        const y = (key / game.world.width) | 0;
+        game.spawnCollapseDust(x, y, 3);
+        game.audio?.creak(0);
+      }
     }
     if (failing.size > 0) {
       const now = game.run.time;
@@ -201,10 +215,27 @@ export function createGame(seed) {
     let dropped = 0;
     for (const [key, timer] of [...game.collapseTimers]) {
       const next = timer - dt;
+      const tell = game.telegraph.get(key);
       if (next > 0) {
         game.collapseTimers.set(key, next);
+        // Telegraph: dust trickles out of the cracks, and at the halfway point the
+        // block creaks loudly so the warning is audible as well as visible.
+        if (tell) {
+          tell.dust -= dt;
+          if (tell.dust <= 0) {
+            tell.dust = 0.26;
+            const x = key % game.world.width;
+            const y = (key / game.world.width) | 0;
+            game.spawnCollapseDust(x, y, 2);
+            if (!tell.creak && next < tell.total * 0.5) {
+              tell.creak = true;
+              game.audio?.creak(1);
+            }
+          }
+        }
         continue;
       }
+      game.telegraph.delete(key);
       game.collapseTimers.delete(key);
       const x = key % game.world.width;
       const y = (key / game.world.width) | 0;
@@ -231,7 +262,7 @@ export function createGame(seed) {
     game.particleBurst(x, y, def.light, 10, 3);
     game.audio?.breakBlock();
     if (id === CRYSTAL) {
-      game.run.crystals = Math.min(9, game.run.crystals + 1);
+      game.run.crystals = Math.min(3, game.run.crystals + 1);
       game.audio?.crystal();
       game.particleBurst(x, y, '#6ef0ff', 18, 4);
       if (game.run.crystals >= 3 && !game.run.inventory[KEYSTONE]) {
@@ -322,7 +353,9 @@ export function createGame(seed) {
     const p = game.player;
     const beforeVy = p.vy;
     const impact = stepPlayer(p, game.world, dt, controls.move, controls.jump);
-    if (impact > 23) game.damage(impact > 30 ? 2 : 1, 'a long way down');
+    // Any landing past the threshold costs one heart, and only one: a long drop in the
+    // vault hurts, but it can never take the run away in a single fall.
+    if (impact > FALL_DAMAGE_THRESHOLD) game.damage(Math.min(FALL_DAMAGE_CAP, MAX_HP), 'a long way down');
     if (controls.jump && beforeVy > 2 && p.onGround) game.audio?.jump();
 
     if (!game.vaultSeen && p.y > game.world.vault.y0 + 1) {

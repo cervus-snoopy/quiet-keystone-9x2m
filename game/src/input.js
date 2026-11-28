@@ -17,6 +17,9 @@ export function createInput(canvas) {
     if (event.code === 'KeyH') queued.overlay = true;
     if (event.code === 'Escape') queued.pause = true;
     if (event.code === 'KeyR') queued.restart = true;
+    // Q/E step the belt too, so the game is playable without a wheel or a number row.
+    if (event.code === 'KeyQ') queued.slots.push('prev');
+    if (event.code === 'KeyE') queued.slots.push('next');
     if (event.code === 'Enter' || event.code === 'NumpadEnter') queued.confirm = true;
     if (/^Digit[1-9]$/.test(event.code)) queued.slots.push(Number(event.code.slice(5)) - 1);
     if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.code)) event.preventDefault();
@@ -32,6 +35,8 @@ export function createInput(canvas) {
   };
   const leave = () => {
     mouse.inside = false;
+    mineHeld = false;
+    placeHeld = false;
   };
   const press = (event) => {
     if (event.button === 0) {

@@ -2,7 +2,7 @@
 // pixel textures at boot: no images, no fonts, no network. The stress overlay paints
 // each placed block by how far its support has been stretched, and stressed blocks
 // carry a faint crack tint even when the overlay is off, so the twist reads in any shot.
-import { AIR, BEAM, BLOCKS, CRYSTAL, FERRITE, GNEISS, KEYSTONE, LOAM, MOSS, PALETTE, TILE, UMBER, VAULTSTONE } from './config.js';
+import { AIR, BEAM, BLOCKS, CRYSTAL, FERRITE, GNEISS, KEYSTONE, LOAM, MAX_HP, MOSS, PALETTE, TILE, UMBER, VAULTSTONE } from './config.js';
 import { cellNoise } from './random.js';
 
 const TEX = 16;
@@ -258,22 +258,55 @@ export function createRenderer(canvas) {
         ctx.drawImage(textures[id], px, py, TILE, TILE);
         if (structure && world.isPlaced(x, y)) {
           const ratio = structure.ratioAt(x, y);
-          if (ratio > 0.55) {
-            // Always-on hairline cracks: the block is telling you it is stretched.
-            const a = Math.min(0.85, (ratio - 0.5) * 1.1);
+          // Scaffold beams are struts: they get a bright brace so the block that holds
+          // an overhang never looks like the block that is part of it.
+          if (id === BEAM) {
+            ctx.fillStyle = 'rgba(255,206,120,0.13)';
+            ctx.fillRect(px + 1, py + 1, TILE - 2, TILE - 2);
+            ctx.strokeStyle = 'rgba(255,214,138,0.66)';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.moveTo(px + 2, py + 2);
+            ctx.lineTo(px + TILE - 2, py + TILE - 2);
+            ctx.moveTo(px + TILE - 2, py + 2);
+            ctx.lineTo(px + 2, py + TILE - 2);
+            ctx.stroke();
+            ctx.strokeStyle = 'rgba(255,236,178,0.9)';
+            ctx.strokeRect(px + 0.5, py + 0.5, TILE - 1, TILE - 1);
+          }
+          // Two-stage collapse telegraph: a hairline at first, then a split that widens
+          // and glows red for the last second before the block lets go.
+          const key = y * world.width + x;
+          const tell = game.telegraph ? game.telegraph.get(key) : null;
+          const left = game.collapseTimers ? game.collapseTimers.get(key) : null;
+          const stage = tell && left != null ? (left > tell.total * 0.5 ? 1 : 2) : 0;
+          if (ratio > 0.55 || stage > 0) {
+            const a = Math.min(0.9, Math.max((ratio - 0.5) * 1.1, stage > 0 ? 0.35 + stage * 0.22 : 0));
+            const shake = stage === 2 ? Math.sin(game.run.time * 40 + x) * 0.8 : 0;
             ctx.strokeStyle = `rgba(16,10,20,${a})`;
-            ctx.lineWidth = 1;
+            ctx.lineWidth = stage === 2 ? 2 : 1;
             ctx.beginPath();
             const r = cellNoise(x, y, 3);
-            ctx.moveTo(px + 3 + r * 4, py + 2);
-            ctx.lineTo(px + 7 + r * 3, py + 7);
-            ctx.lineTo(px + 4 + r * 5, py + 13);
+            ctx.moveTo(px + 3 + r * 4 + shake, py + 2);
+            ctx.lineTo(px + 7 + r * 3 + shake, py + 7);
+            ctx.lineTo(px + 4 + r * 5 + shake, py + 13);
             ctx.moveTo(px + 8, py + 5);
             ctx.lineTo(px + 13, py + 8);
-            ctx.moveTo(px + 6, py + 11);
-            ctx.lineTo(px + 11, py + 13);
+            if (stage === 2) {
+              // Stage two: the split runs clean across the block.
+              ctx.moveTo(px + 1, py + 9 + shake);
+              ctx.lineTo(px + TILE - 1, py + 7 + shake);
+              ctx.moveTo(px + 9, py + 1);
+              ctx.lineTo(px + 11, py + TILE - 1);
+            } else {
+              ctx.moveTo(px + 6, py + 11);
+              ctx.lineTo(px + 11, py + 13);
+            }
             ctx.stroke();
-            if (ratio > 1) {
+            if (stage === 2) {
+              ctx.fillStyle = `rgba(255,70,90,${0.12 + Math.sin(game.run.time * 18 + x) * 0.06})`;
+              ctx.fillRect(px, py, TILE, TILE);
+            } else if (ratio > 1) {
               ctx.fillStyle = `rgba(255,70,90,${0.08 + Math.sin(game.run.time * 16 + x) * 0.04})`;
               ctx.fillRect(px, py, TILE, TILE);
             }
@@ -342,6 +375,82 @@ export function createRenderer(canvas) {
     ctx.lineTo(right, top);
     ctx.lineTo(right, bottom);
     ctx.stroke();
+    ctx.restore();
+  }
+
+  // The shrine is the goal, so it has to be the brightest thing in the vault: a column
+  // of light rising out of the notch, gold fire on the platform corners, and a halo
+  // that turns the arch into a landmark you can see from the far side of the cavern.
+  function drawShrineLight(game) {
+    const { shrine } = game.world;
+    const cam = game.cam;
+    const cx = shrine.socketX * TILE - cam.x + TILE / 2;
+    const topY = (shrine.socketY - 15) * TILE - cam.y;
+    const bottomY = shrine.platformY * TILE - cam.y;
+    if (cx < -160 || cx > width + 160 || bottomY < -80 || topY > height + 80) return;
+    const t = game.run.time;
+    const pulse = 0.72 + 0.28 * Math.sin(t * 1.7);
+    ctx.save();
+
+    // Soft gold halo around the whole arch.
+    const hy = (shrine.socketY + 3) * TILE - cam.y;
+    const halo = ctx.createRadialGradient(cx, hy, 20, cx, hy, 190);
+    halo.addColorStop(0, `rgba(255,196,110,${0.20 * pulse})`);
+    halo.addColorStop(0.5, 'rgba(255,170,90,0.08)');
+    halo.addColorStop(1, 'rgba(255,150,80,0)');
+    ctx.fillStyle = halo;
+    ctx.fillRect(cx - 200, hy - 200, 400, 400);
+
+    ctx.globalCompositeOperation = 'lighter';
+    const col = ctx.createLinearGradient(0, topY, 0, bottomY);
+    col.addColorStop(0, 'rgba(255,210,130,0)');
+    col.addColorStop(0.5, `rgba(255,204,120,${0.10 * pulse})`);
+    col.addColorStop(0.88, `rgba(255,220,150,${0.24 * pulse})`);
+    col.addColorStop(1, `rgba(255,240,196,${0.36 * pulse})`);
+    const colW = 44 + Math.sin(t * 2.1) * 7;
+    ctx.fillStyle = col;
+    ctx.fillRect(cx - colW / 2, topY, colW, bottomY - topY);
+    const core = ctx.createLinearGradient(0, topY, 0, bottomY);
+    core.addColorStop(0, 'rgba(255,248,220,0)');
+    core.addColorStop(0.7, 'rgba(255,244,206,0.18)');
+    core.addColorStop(1, 'rgba(255,250,228,0.5)');
+    ctx.fillStyle = core;
+    ctx.fillRect(cx - 13, topY, 26, bottomY - topY);
+
+    // Motes drifting up the beam.
+    for (let i = 0; i < 16; i += 1) {
+      const k = (t * 0.28 + i / 16) % 1;
+      const sy = bottomY - k * (bottomY - topY);
+      const sx = cx + Math.sin(t * 1.3 + i * 2.1) * (7 + k * 16);
+      ctx.fillStyle = `rgba(255,232,166,${(1 - k) * 0.6})`;
+      ctx.fillRect(sx, sy, 2, 2);
+    }
+
+    // Braziers on the platform corners, inside the light.
+    for (const bx of [shrine.left - 2, shrine.right + 2]) {
+      const fx = bx * TILE - cam.x + TILE / 2;
+      const fy = (shrine.platformY - 1) * TILE - cam.y + TILE;
+      if (fx < -30 || fx > width + 30) continue;
+      ctx.fillStyle = '#2a2233';
+      ctx.fillRect(fx - 7, fy - 9, 14, 10);
+      ctx.fillStyle = '#6a5a48';
+      ctx.fillRect(fx - 8, fy - 11, 16, 3);
+      const flick = 0.8 + 0.2 * Math.sin(t * 9 + bx);
+      const fg = ctx.createRadialGradient(fx, fy - 14, 1, fx, fy - 14, 26 * flick);
+      fg.addColorStop(0, 'rgba(255,240,190,0.95)');
+      fg.addColorStop(0.35, 'rgba(255,170,80,0.5)');
+      fg.addColorStop(1, 'rgba(255,120,40,0)');
+      ctx.fillStyle = fg;
+      ctx.beginPath();
+      ctx.ellipse(fx, fy - 15, 11 * flick, 15 * flick, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffe9b0';
+      ctx.beginPath();
+      ctx.moveTo(fx - 3, fy - 10);
+      ctx.quadraticCurveTo(fx, fy - 26 * flick, fx + 3, fy - 10);
+      ctx.closePath();
+      ctx.fill();
+    }
     ctx.restore();
   }
 
@@ -455,9 +564,18 @@ export function createRenderer(canvas) {
       }
     }
     const sh = world.shrine;
-    punch(sh.socketX * TILE - cam.x, sh.socketY * TILE - cam.y, 190, 0.95);
-    punch(sh.left * TILE - cam.x, (sh.platformY - 4) * TILE - cam.y, 130, 0.8);
-    punch(sh.right * TILE - cam.x, (sh.platformY - 4) * TILE - cam.y, 130, 0.8);
+    punch(sh.socketX * TILE - cam.x + TILE / 2, sh.socketY * TILE - cam.y, 240, 1);
+    punch(sh.left * TILE - cam.x, (sh.platformY - 2) * TILE - cam.y, 150, 0.85);
+    punch(sh.right * TILE - cam.x, (sh.platformY - 2) * TILE - cam.y, 150, 0.85);
+    // The light column itself carries through the dark to the vault roof.
+    for (let i = 1; i <= 9; i += 1) {
+      punch(
+        sh.socketX * TILE - cam.x + TILE / 2,
+        (sh.socketY - i * 3) * TILE - cam.y,
+        120 - i * 7,
+        0.42,
+      );
+    }
     lightCtx.globalCompositeOperation = 'source-over';
     ctx.drawImage(lightCanvas, 0, 0);
   }
@@ -519,42 +637,69 @@ export function createRenderer(canvas) {
   function drawHud(game) {
     const { run, player } = game;
     ctx.save();
-    // Top-left: identity, hearts, crystals, score.
-    ctx.fillStyle = 'rgba(12,13,24,0.72)';
-    roundRect(ctx, 16, 14, 268, 92, 8);
+    // Top-left: identity, hearts, crystals, score. Big, high-contrast, one number per
+    // row with a label you can read at a glance while a block is falling.
+    const PX = 16;
+    const PY = 14;
+    const PW = 312;
+    const PH = 118;
+    ctx.fillStyle = 'rgba(9,10,20,0.9)';
+    roundRect(ctx, PX, PY, PW, PH, 10);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+    ctx.strokeStyle = 'rgba(255,207,110,0.3)';
+    ctx.lineWidth = 1;
     ctx.stroke();
-    ctx.font = '700 15px ui-monospace, monospace';
-    ctx.fillStyle = PALETTE.amber;
     ctx.textAlign = 'left';
-    ctx.fillText('KEYSTONE', 28, 37);
-    ctx.font = '600 11px ui-monospace, monospace';
-    ctx.fillStyle = 'rgba(243,236,224,0.55)';
-    ctx.fillText(`DEPTH ${Math.max(0, Math.floor(player.y - game.world.surfaceAt(player.x)))}`, 178, 37);
-    for (let i = 0; i < 5; i += 1) heart(ctx, 35 + i * 24, 55, i < player.hp, run.time);
-    ctx.font = '700 14px ui-monospace, monospace';
-    ctx.fillStyle = PALETTE.cyan;
+    ctx.font = '700 16px ui-monospace, monospace';
+    ctx.fillStyle = PALETTE.amber;
+    ctx.fillText('KEYSTONE', PX + 14, PY + 24);
+    ctx.font = '700 11px ui-monospace, monospace';
+    ctx.fillStyle = 'rgba(243,236,224,0.8)';
+    ctx.textAlign = 'right';
+    ctx.fillText(`DEPTH ${Math.max(0, Math.floor(player.y - game.world.surfaceAt(player.x)))}`, PX + PW - 14, PY + 24);
+    ctx.textAlign = 'left';
+
+    // Hearts.
+    ctx.font = '700 10px ui-monospace, monospace';
+    ctx.fillStyle = 'rgba(243,236,224,0.5)';
+    ctx.fillText('HEARTS', PX + 14, PY + 45);
+    for (let i = 0; i < MAX_HP; i += 1) heart(ctx, PX + 24 + i * 25, PY + 64, i < player.hp, run.time);
+
+    // Crystals, the objective, in its own column.
+    ctx.fillStyle = 'rgba(243,236,224,0.5)';
+    ctx.fillText('CRYSTALS', PX + 176, PY + 45);
     for (let i = 0; i < 3; i += 1) {
-      ctx.globalAlpha = i < run.crystals ? 1 : 0.22;
+      ctx.globalAlpha = i < run.crystals ? 1 : 0.2;
+      ctx.fillStyle = PALETTE.cyan;
       ctx.beginPath();
-      const cx = 190 + i * 17;
-      ctx.moveTo(cx, 48);
-      ctx.lineTo(cx + 6, 55);
-      ctx.lineTo(cx, 62);
-      ctx.lineTo(cx - 6, 55);
+      const cx = PX + 182 + i * 18;
+      ctx.moveTo(cx, PY + 54);
+      ctx.lineTo(cx + 7, PY + 62);
+      ctx.lineTo(cx, PY + 70);
+      ctx.lineTo(cx - 7, PY + 62);
       ctx.closePath();
       ctx.fill();
     }
     ctx.globalAlpha = 1;
+    ctx.font = '800 20px ui-monospace, monospace';
+    ctx.fillStyle = run.crystals >= 3 ? PALETTE.amber : PALETTE.ink;
+    ctx.textAlign = 'right';
+    ctx.fillText(`${run.crystals}/3`, PX + PW - 14, PY + 68);
+
+    // Score.
+    ctx.textAlign = 'left';
+    ctx.font = '700 10px ui-monospace, monospace';
+    ctx.fillStyle = 'rgba(243,236,224,0.5)';
+    ctx.fillText('SCORE', PX + 14, PY + 100);
+    ctx.font = '800 22px ui-monospace, monospace';
     ctx.fillStyle = PALETTE.ink;
-    ctx.fillText(`${run.crystals}/3`, 246, 61);
-    ctx.font = '600 13px ui-monospace, monospace';
-    ctx.fillStyle = 'rgba(243,236,224,0.82)';
-    ctx.fillText(`SCORE ${Math.floor(run.score)}`, 28, 92);
+    ctx.fillText(String(Math.floor(run.score)), PX + 74, PY + 103);
     if (run.overlay) {
+      ctx.font = '700 10px ui-monospace, monospace';
       ctx.fillStyle = 'rgba(255,212,121,0.9)';
-      ctx.fillText('STRESS ON [H]', 148, 92);
+      ctx.textAlign = 'right';
+      ctx.fillText('STRESS ON [H]', PX + PW - 14, PY + 103);
+      ctx.textAlign = 'left';
     }
 
     // Bottom-center: the block belt.
@@ -612,14 +757,17 @@ export function createRenderer(canvas) {
       ctx.fillText('CRYSTALS FOUND', 20, height - 20);
     }
 
-    // Bottom-right: the stress legend, always telling you what a colour means.
-    const lw = 232;
+    // Bottom-right: the stress legend, always telling you what a colour means and how
+    // a strut differs from ordinary masonry.
+    const lw = 258;
     const lx = width - lw - 18;
-    const ly = height - 110;
-    ctx.fillStyle = 'rgba(12,13,24,0.72)';
-    roundRect(ctx, lx, ly, lw, 62, 8);
+    const ly = height - 124;
+    ctx.fillStyle = 'rgba(9,10,20,0.86)';
+    roundRect(ctx, lx, ly, lw, 76, 8);
     ctx.fill();
-    ctx.font = '600 10px ui-monospace, monospace';
+    ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+    ctx.stroke();
+    ctx.font = '700 10px ui-monospace, monospace';
     ctx.fillStyle = 'rgba(243,236,224,0.55)';
     ctx.fillText('STRESS LEGEND', lx + 12, ly + 18);
     const rows = [
@@ -630,12 +778,16 @@ export function createRenderer(canvas) {
     rows.forEach(([color, label], i) => {
       ctx.fillStyle = color;
       ctx.fillRect(lx + 12 + i * 66, ly + 28, 10, 10);
-      ctx.fillStyle = 'rgba(243,236,224,0.8)';
+      ctx.fillStyle = 'rgba(243,236,224,0.85)';
       ctx.fillText(label, lx + 26 + i * 66, ly + 37);
     });
+    ctx.fillStyle = 'rgba(255,214,138,0.8)';
+    ctx.fillRect(lx + 12, ly + 44, 10, 10);
+    ctx.fillStyle = 'rgba(243,236,224,0.8)';
+    ctx.fillText('gold cross = strut (beam)', lx + 26, ly + 53);
     ctx.fillStyle = 'rgba(243,236,224,0.45)';
     ctx.font = '600 9px ui-monospace, monospace';
-    ctx.fillText('H overlay  ·  R restart  ·  ESC pause', lx + 12, ly + 53);
+    ctx.fillText('H overlay  ·  R restart  ·  ESC pause', lx + 12, ly + 68);
     const failing = game.structure ? game.structure.failingCount() : 0;
     if (failing > 0) {
       ctx.font = '700 12px ui-monospace, monospace';
@@ -733,37 +885,40 @@ export function createRenderer(canvas) {
     tg.addColorStop(1, '#e9a05c');
     ctx.fillStyle = tg;
     ctx.fillText('KEYSTONE', width / 2, height * 0.29);
-    ctx.font = '600 14px ui-monospace, monospace';
-    ctx.fillStyle = 'rgba(243,236,224,0.7)';
-    ctx.fillText('a voxel mine where every overhang is a promise the rock can break', width / 2, height * 0.29 + 32);
+    ctx.font = '700 17px Georgia, "Times New Roman", serif';
+    ctx.fillStyle = '#ffd479';
+    ctx.fillText('Bangun atau runtuh — setiap blok punya beban', width / 2, height * 0.29 + 34);
+    ctx.font = '600 13px ui-monospace, monospace';
+    ctx.fillStyle = 'rgba(243,236,224,0.66)';
+    ctx.fillText('build, or fall — every block carries its own weight', width / 2, height * 0.29 + 56);
 
     const lines = [
-      ['GOAL', 'mine 3 crystals, then set the keystone in the vault shrine'],
+      ['GOAL', 'mine the 3 crystals, climb the shrine steps, set the keystone'],
       ['TWIST', 'placed blocks need support: overhang past the span and they fall'],
-      ['MOVE', 'A/D or arrows move  ·  W/SPACE jump  ·  left mine  ·  right place'],
-      ['BELT', '1-9 or scroll picks a block  ·  H stress  ·  ESC pause  ·  R restart'],
+      ['MOVE', 'A/D or ←/→ walk  ·  W/SPACE/↑ jump  ·  left-drag mine  ·  right-click place'],
+      ['BELT', '1-6 or scroll picks a block  ·  H stress overlay  ·  ESC pause  ·  R restart'],
     ];
-    const panelW = 700;
-    const panelY = height * 0.49;
-    ctx.fillStyle = 'rgba(10,11,20,0.55)';
-    roundRect(ctx, width / 2 - panelW / 2, panelY, panelW, 112, 10);
+    const panelW = 800;
+    const panelY = height * 0.5;
+    ctx.fillStyle = 'rgba(10,11,20,0.62)';
+    roundRect(ctx, width / 2 - panelW / 2, panelY, panelW, 116, 10);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(255,207,110,0.14)';
+    ctx.strokeStyle = 'rgba(255,207,110,0.18)';
     ctx.stroke();
     ctx.font = '600 12.5px ui-monospace, monospace';
     lines.forEach(([tag, text], i) => {
-      const y = panelY + 28 + i * 25;
+      const y = panelY + 28 + i * 26;
       ctx.textAlign = 'right';
       ctx.fillStyle = PALETTE.amber;
-      ctx.fillText(tag, width / 2 - 240, y);
+      ctx.fillText(tag, width / 2 - 286, y);
       ctx.textAlign = 'left';
-      ctx.fillStyle = 'rgba(243,236,224,0.88)';
-      ctx.fillText(text, width / 2 - 222, y);
+      ctx.fillStyle = 'rgba(243,236,224,0.9)';
+      ctx.fillText(text, width / 2 - 266, y);
     });
 
     const pulse = 0.6 + 0.4 * Math.sin(game.run.time * 2.6);
     ctx.globalAlpha = pulse;
-    panelButton('PRESS ENTER OR CLICK TO DESCEND', width / 2 - 200, height * 0.79, 400, 44, true);
+    panelButton('PRESS ENTER OR CLICK TO DESCEND', width / 2 - 210, height * 0.8, 420, 46, true);
     ctx.globalAlpha = 1;
     ctx.font = '600 11px ui-monospace, monospace';
     ctx.fillStyle = 'rgba(243,236,224,0.4)';
@@ -785,27 +940,38 @@ export function createRenderer(canvas) {
     ctx.strokeStyle = 'rgba(255,207,110,0.5)';
     ctx.stroke();
     ctx.textAlign = 'center';
-    ctx.font = '800 40px Georgia, serif';
+    ctx.font = '800 56px Georgia, serif';
+    ctx.shadowColor = 'rgba(255,190,90,0.55)';
+    ctx.shadowBlur = 26;
     ctx.fillStyle = PALETTE.amber;
-    ctx.fillText('KEYSTONE SET', width / 2, y + 60);
+    ctx.fillText('KEYSTONE PLACED', width / 2, y + 70);
+    ctx.shadowBlur = 0;
     ctx.font = '600 13px ui-monospace, monospace';
-    ctx.fillStyle = 'rgba(243,236,224,0.75)';
-    ctx.fillText('the arch holds, and the vault remembers your name', width / 2, y + 86);
+    ctx.fillStyle = 'rgba(243,236,224,0.78)';
+    ctx.fillText('the arch holds, and the vault remembers your name', width / 2, y + 96);
+    ctx.strokeStyle = 'rgba(255,207,110,0.18)';
+    ctx.beginPath();
+    ctx.moveTo(x + 60, y + 112);
+    ctx.lineTo(x + w - 60, y + 112);
+    ctx.stroke();
     const rows = run.breakdown;
-    ctx.font = '600 14px ui-monospace, monospace';
+    ctx.font = '600 15px ui-monospace, monospace';
     rows.forEach(([label, value], i) => {
       ctx.textAlign = 'left';
-      ctx.fillStyle = 'rgba(243,236,224,0.7)';
-      ctx.fillText(label, x + 60, y + 140 + i * 28);
+      ctx.fillStyle = 'rgba(243,236,224,0.75)';
+      ctx.fillText(label, x + 60, y + 140 + i * 27);
       ctx.textAlign = 'right';
       ctx.fillStyle = PALETTE.ink;
-      ctx.fillText(String(value), x + w - 60, y + 140 + i * 28);
+      ctx.fillText(String(value), x + w - 60, y + 140 + i * 27);
     });
     ctx.textAlign = 'center';
-    ctx.font = '800 24px ui-monospace, monospace';
+    ctx.font = '800 34px ui-monospace, monospace';
     ctx.fillStyle = PALETTE.amber;
-    ctx.fillText(`SCORE ${Math.floor(run.score)}`, width / 2, y + 320);
-    panelButton('PRESS R TO DESCEND AGAIN', width / 2 - 170, y + 340, 340, 40, true);
+    ctx.fillText(`SCORE ${Math.floor(run.score)}`, width / 2, y + 316);
+    ctx.font = '600 11px ui-monospace, monospace';
+    ctx.fillStyle = 'rgba(243,236,224,0.55)';
+    ctx.fillText(`seed ${game.world.seed}  ·  ${run.time.toFixed(1)}s  ·  ${run.crystals}/3 crystals`, width / 2, y + 336);
+    panelButton('PRESS R TO DESCEND AGAIN', width / 2 - 170, y + 350, 340, 38, true);
     ctx.textAlign = 'left';
   }
 
@@ -842,6 +1008,7 @@ export function createRenderer(canvas) {
     sky(game);
     drawTiles(game);
     drawShrineDetail(game);
+    drawShrineLight(game);
     drawSocket(game);
     drawDebris(game);
     drawParticles(game);

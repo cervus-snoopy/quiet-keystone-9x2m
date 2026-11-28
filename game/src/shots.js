@@ -42,28 +42,29 @@ export function stageShot(name, game) {
   game.run.mode = MODE_PLAY;
 
   if (name === 'play') {
-    // A deep tunnel with a crystal pocket at its face: the moment before the third crystal.
+    // A deep tunnel with one crystal pocket at its face and a strut holding the roof:
+    // the moment before the third crystal, mid-run, with the belt and HUD in shot.
     const sx = 100;
     const sy = 46;
     carve(game, sx - 7, sy - 2, 16, 5);
     put(game, sx + 5, sy + 1, CRYSTAL);
-    put(game, sx + 5, sy + 2, CRYSTAL);
-    put(game, sx + 6, sy + 1, CRYSTAL);
-    put(game, sx + 6, sy + 2, CRYSTAL);
     for (let k = 0; k < 4; k += 1) put(game, sx - 6, sy - 1 + k, BEAM);
     put(game, sx - 5, sy - 1, BEAM);
     put(game, sx - 4, sy - 1, BEAM);
-    stand(game, sx, sy + 1);
+    stand(game, sx, sy + 2);
     game.run.crystals = 2;
-    game.run.message = 'the pocket is right there';
+    game.run.inventory[GNEISS] = 7;
+    game.run.inventory[BEAM] = 19;
+    game.run.message = 'the last crystal is right there';
     game.run.messageTimer = 3;
     game.run.maxDepth = 40;
     game.run.maxHeight = 1;
     game.run.score = 640;
     game.run.overlay = false;
     game.cam.x = (sx + 1) * TILE - game.view.w / 2;
-    game.cam.y = sy * TILE - game.view.h / 2;
+    game.cam.y = (sy - 1) * TILE - game.view.h / 2;
     aim(game, sx + 5, sy + 1, 4.8);
+    game.rebuildStructure();
     return;
   }
 
@@ -106,26 +107,27 @@ export function stageShot(name, game) {
     return;
   }
 
-  if (name === 'end') {
+  if (name === 'end' || name === 'win') {
     const sh = game.world.shrine;
     game.run.crystals = 3;
     game.run.inventory[KEYSTONE] = 1;
     game.run.overlay = false;
     game.run.maxDepth = 64;
     game.run.maxHeight = 3;
-    // A lit stone stair raised from the vault floor to the shrine platform.
-    for (let k = 0; k < 9; k += 1) {
-      put(game, sh.left - 9 + k, sh.platformY + 8 - k, GNEISS);
-      put(game, sh.left - 8 + k, sh.platformY + 8 - k, GNEISS);
+    game.run.time = 142.4;
+    // The shrine as it is in play: permanent vaultstone stair, open doors, the notch
+    // overhead and the light column rising out of it.
+    stand(game, sh.socketX - 2, sh.platformY);
+    game.cam.x = sh.socketX * TILE - game.view.w / 2;
+    game.cam.y = (sh.socketY + 2) * TILE - game.view.h / 2;
+    if (name === 'win') {
+      put(game, sh.socketX, sh.socketY, KEYSTONE);
+      game.win();
+      return;
     }
-    put(game, sh.left - 10, sh.platformY + 8, CRYSTAL);
-    put(game, sh.right + 3, sh.platformY + 1, CRYSTAL);
-    stand(game, sh.socketX - 2, sh.platformY - 1);
     game.run.message = 'set the keystone in the notch';
     game.run.messageTimer = 6;
     game.run.score = 2380;
-    game.cam.x = sh.socketX * TILE - game.view.w / 2;
-    game.cam.y = (sh.socketY + 2) * TILE - game.view.h / 2;
     aim(game, sh.socketX, sh.socketY, 2.2);
     return;
   }

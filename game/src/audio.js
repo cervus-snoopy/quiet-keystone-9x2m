@@ -1,6 +1,7 @@
 // KEYSTONE — sound made from oscillators, not files. The audio context is created on
 // the first click or key so browsers allow it; every effect is a short shaped burst:
-// a mine thud, a place click, a collapse rumble, a hurt stab and the win chime.
+// a mine thud, a place click, a collapse rumble, a hurt stab and the win chime. Every
+// action has its own voice, and the creak is the one that says "this block is leaving".
 export function createAudio() {
   let ac = null;
   let master = null;
@@ -73,6 +74,12 @@ export function createAudio() {
     place() {
       tone(320, 0.06, 'square', 0.07, 60);
       burst(0.05, 0.12, 1500, 3);
+    },
+    // stage 0 is the first warning crack, stage 1 the last creak before the fall.
+    creak(stage = 0) {
+      const base = stage ? 150 : 210;
+      tone(base, stage ? 0.34 : 0.2, 'sawtooth', stage ? 0.1 : 0.06, -60);
+      burst(stage ? 0.3 : 0.18, stage ? 0.16 : 0.1, stage ? 900 : 1500, 6);
     },
     collapse() {
       burst(0.85, 0.4, 320, 0.8);

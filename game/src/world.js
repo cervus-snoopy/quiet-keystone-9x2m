@@ -2,7 +2,7 @@
 // umber depths, worm caves, ferrite and crystal pockets, and at the bottom a vault
 // with a floating shrine arch whose keystone notch is the goal. The vault is lined
 // with Vaultstone, the one material the support solver treats as bedrock.
-import { AIR, CRYSTAL, FERRITE, GNEISS, LOAM, MOSS, UMBER, VAULTSTONE, WORLD_H, WORLD_W } from './config.js';
+import { AIR, CRYSTAL, FERRITE, GNEISS, LOAM, MOSS, SHRINE_DOOR, UMBER, VAULTSTONE, WORLD_H, WORLD_W } from './config.js';
 import { createRandom } from './random.js';
 
 export const VAULT = { x0: 40, x1: 128, y0: 64, y1: 88 };
@@ -83,23 +83,31 @@ export function createWorld(seed) {
     }
   }
 
-  // Three crystal hollows, each a pocket of glowing ore embedded in deep stone.
+  // Three crystal pockets, one crystal each, laid out on a descending diagonal so the
+  // search keeps walking the climber deeper and toward the vault. Each pocket is a
+  // small hollow with the crystal growing out of its floor: visible up close, and the
+  // HUD's NEAREST arrow still points the way when it is not.
   const crystals = [];
+  const baseX = rng.int(20, 34);
+  const baseY = rng.int(34, 39);
   const spots = [
-    { x: rng.int(22, 44), y: rng.int(37, 45) },
-    { x: rng.int(68, 96), y: rng.int(44, 54) },
-    { x: rng.int(120, 148), y: rng.int(50, 60) },
+    { x: baseX, y: baseY },
+    { x: baseX + rng.int(28, 34), y: baseY + rng.int(8, 11) },
+    { x: baseX + rng.int(58, 66), y: baseY + rng.int(16, 19) },
   ];
   for (const spot of spots) {
-    for (let dx = 0; dx < 3; dx += 1) {
-      for (let dy = 0; dy < 2; dy += 1) {
-        const x = spot.x + dx;
-        const y = spot.y + dy;
-        if (!inside(x, y)) continue;
-        tiles[index(x, y)] = CRYSTAL;
-        crystals.push([x, y]);
+    const x = Math.max(4, Math.min(WORLD_W - 5, spot.x | 0));
+    const y = Math.max(33, Math.min(58, spot.y | 0));
+    for (let dx = -1; dx <= 1; dx += 1) {
+      for (let dy = -1; dy <= 0; dy += 1) {
+        const cx = x + dx;
+        const cy = y + dy;
+        if (!inside(cx, cy) || cy <= heights[cx] + 3) continue;
+        tiles[index(cx, cy)] = AIR;
       }
     }
+    tiles[index(x, y)] = CRYSTAL;
+    crystals.push([x, y]);
   }
 
   // The vault: a cathedral of a cavern under the whole map, lined with bedrock.
@@ -137,9 +145,17 @@ export function createWorld(seed) {
     markShrine(x, shrine.socketY);
   }
   markShrine(shrine.socketX, shrine.socketY - 1);
-  // Buttresses: a wider footing so the arch reads as a built landmark from below.
-  for (const bx of [shrine.left - 2, shrine.right + 2]) {
-    for (let y = shrine.platformY - 1; y >= shrine.platformY - 3; y -= 1) markShrine(bx, y);
+  // No buttresses: they used to sit exactly where a climber has to walk, and the arch
+  // reads fine without them. What the shrine needs instead is a door.
+  //
+  // Doors: a three-block opening cut through each pillar. Without them the interior is
+  // a sealed box of vaultstone and the notch can never be reached, so the game cannot
+  // be won at all. The lintel, the pillars above the door and the arch outline stay.
+  for (let y = shrine.platformY - 1; y >= shrine.platformY - SHRINE_DOOR; y -= 1) {
+    tiles[index(shrine.left, y)] = AIR;
+    tiles[index(shrine.left + 1, y)] = AIR;
+    tiles[index(shrine.right, y)] = AIR;
+    tiles[index(shrine.right - 1, y)] = AIR;
   }
 
   // Two natural chimneys break the vault roof, so the cavern can be entered by digging
@@ -150,9 +166,29 @@ export function createWorld(seed) {
     }
   }
 
-  // A few steps of vaultstone lead up to the shrine, so the arch reads as a landmark.
-  for (let k = 0; k < 4; k += 1) {
-    for (let x = shrine.left - 3 - k; x <= shrine.left - 2; x += 1) markShrine(x, shrine.platformY + 1 + k);
+  // Two permanent staircases of vaultstone, one each side of the shrine, rising from the
+  // vault floor to the platform. They are the only way up: the arch is the goal, so the
+  // climb to it must exist in the world and not be something the player has to invent
+  // out of blocks with a limited span.
+  const STAIR_STEPS = 8;
+  for (let k = 0; k < STAIR_STEPS; k += 1) {
+    const top = shrine.platformY + 1 + k; // 80 ... 87, one block per step
+    const lx = shrine.left - 4 - k; // 75 ... 68
+    const rx = shrine.right + 4 + k; // 93 ... 100
+    for (let y = top; y <= VAULT.y1 - 1; y += 1) {
+      markShrine(lx, y);
+      markShrine(rx, y);
+    }
+  }
+
+  // Ledges: a spiral of shelves up the vault walls every four blocks, so a climber who
+  // drops off the platform lands on rock instead of the floor twenty blocks down.
+  for (let i = 0; i < 5; i += 1) {
+    const y = VAULT.y0 + 4 + i * 4; // 68, 72, 76, 80, 84
+    for (let k = 0; k < 3; k += 1) {
+      const x = i % 2 === 0 ? VAULT.x0 + 1 + k : VAULT.x1 - 1 - k;
+      if (inside(x, y) && tiles[index(x, y)] === AIR) tiles[index(x, y)] = UMBER;
+    }
   }
 
   const spawn = { x: Math.round(WORLD_W * 0.36), y: heights[Math.round(WORLD_W * 0.36)] - 2 };

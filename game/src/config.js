@@ -8,6 +8,14 @@ export const MAX_HP = 5;
 export const WORLD_W = 168;
 export const WORLD_H = 96;
 
+// A landing faster than this costs a heart, and no single landing ever costs more
+// than one: the vault is a long way down and a fall there should sting, not end a run.
+export const FALL_DAMAGE_THRESHOLD = 26;
+export const FALL_DAMAGE_CAP = 1;
+
+// How long a block shakes, cracks and creaks before its support lets go.
+export const TELL_SECONDS = 2.1;
+
 export const AIR = 0;
 export const MOSS = 1;
 export const LOAM = 2;
@@ -18,6 +26,10 @@ export const CRYSTAL = 6;
 export const VAULTSTONE = 7;
 export const BEAM = 8;
 export const KEYSTONE = 9;
+
+// The shrine's door is three blocks tall, cut through both pillars, so a climber can
+// walk under the notch and still see the arch standing over them.
+export const SHRINE_DOOR = 3;
 
 // id, name, family, span, weight, hardness, drop, solid, glow
 export const BLOCKS = [
