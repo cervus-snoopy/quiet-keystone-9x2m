@@ -197,6 +197,34 @@ export function createGame(seed) {
         game.say(`${failing.size} block${failing.size === 1 ? '' : 's'} past the span — brace it or run`, 2.8);
       }
     }
+    // Bracing counts: a keystone placed on an unsupported span starts the normal
+    // collapse tell, and if the player builds real support under it before it falls
+    // the arch closes and the run is won. A keystone that is still failing never wins.
+    const shrine = game.world.shrine;
+    if (
+      game.run &&
+      !game.run.won &&
+      game.world.get(shrine.socketX, shrine.socketY) === KEYSTONE &&
+      game.keystoneSupported(shrine.socketX, shrine.socketY)
+    ) {
+      game.win();
+    }
+  };
+
+  // The notch is not a free win: the keystone has to sit on a block that the support
+  // solver itself considers safe, be anchored on both sides (the shrine's own bedrock
+  // arch counts), and have no failing block in the chain beneath it. Natural rock is
+  // bedrock; a placed block qualifies only while its support distance is within span.
+  game.keystoneSupported = function keystoneSupported(x, y) {
+    const structure = game.structure;
+    if (!structure) return false;
+    const anchored = (bx, by) => {
+      if (game.world.get(bx, by) === AIR) return false;
+      return !game.world.isPlaced(bx, by) || !structure.isFailing(bx, by);
+    };
+    if (!anchored(x, y + 1)) return false;
+    if (!anchored(x - 1, y) || !anchored(x + 1, y)) return false;
+    return !structure.isFailing(x, y);
   };
 
   game.collapseBlock = function collapseBlock(x, y) {
@@ -300,15 +328,23 @@ export function createGame(seed) {
     game.particleBurst(x, y, BLOCKS[id].light, 5, 1.4);
     const shrine = game.world.shrine;
     if (id === KEYSTONE && x === shrine.socketX && y === shrine.socketY) {
-      game.win();
-    } else {
+      // The notch only accepts a keystone the support check passes. An unsupported
+      // attempt is still placed, so it gets the usual crack/creak/dust warning and
+      // then falls; it never counts as the win.
       game.rebuildStructure();
-      const ratio = game.structure.ratioAt(x, y);
-      if (ratio > 1) {
-        game.say('that block is past its span — it will sag and fall', 2.6);
-      } else if (ratio > 0.62) {
-        game.say('near the span limit — one more step and it fails', 2.2);
+      if (game.keystoneSupported(x, y)) {
+        game.win();
+      } else {
+        game.say('the notch will not hold it — the keystone needs support beneath', 3.4);
       }
+      return;
+    }
+    game.rebuildStructure();
+    const ratio = game.structure.ratioAt(x, y);
+    if (ratio > 1) {
+      game.say('that block is past its span — it will sag and fall', 2.6);
+    } else if (ratio > 0.62) {
+      game.say('near the span limit — one more step and it fails', 2.2);
     }
   };
 
@@ -429,6 +465,14 @@ export function createGame(seed) {
         game.say('crushed!', 1.2);
       },
       (x, y, type) => {
+        // A keystone that lost its span breaks free and returns to the belt instead of
+        // becoming a dead lump of rock: the run stays winnable after a failed notch.
+        if (type === KEYSTONE) {
+          game.run.inventory[KEYSTONE] = (game.run.inventory[KEYSTONE] ?? 0) + 1;
+          game.particleBurst(x, y, BLOCKS[KEYSTONE].light, 8, 2);
+          game.say('the keystone slips free — build real support under the notch', 3.2);
+          return;
+        }
         if (game.world.get(x, y) !== AIR) {
           game.particleBurst(x, y, BLOCKS[type].light, 8, 2);
           return;
@@ -438,7 +482,14 @@ export function createGame(seed) {
         game.particleBurst(x, y, BLOCKS[type].light, 5, 1.4);
         game.rebuildStructure();
       },
-      (x, y, type) => game.particleBurst(x - 0.3, y - 0.6, BLOCKS[type].light, 8, 2.4),
+      (x, y, type) => {
+        if (type === KEYSTONE) {
+          game.run.inventory[KEYSTONE] = (game.run.inventory[KEYSTONE] ?? 0) + 1;
+          game.say('the keystone slips free — build real support under the notch', 3.2);
+          return;
+        }
+        game.particleBurst(x - 0.3, y - 0.6, BLOCKS[type].light, 8, 2.4);
+      },
     );
 
     game.updateParticles(dt);
