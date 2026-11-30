@@ -6,7 +6,7 @@
 //   node qa/playtest.mjs 23 7 1984
 //
 // Prints one line per seed: time, hp left, score, and WIN/LOSS.
-import { AIR, CRYSTAL, KEYSTONE, REACH, STEP, TILE } from '../game/src/config.js';
+import { AIR, BEAM, CRYSTAL, GNEISS, KEYSTONE, REACH, STEP, TILE } from '../game/src/config.js';
 import { createGame, MODE_LOST, MODE_PLAY, MODE_WON } from '../game/src/game.js';
 
 const BELT_KEYSTONE = 5;
@@ -82,7 +82,6 @@ function run(seed, verbose = false) {
   let placeTries = 0;
   let stuck = 0;
   let lastKey = '';
-  let pickSent = false;
   const MAX_TICKS = 60 * 300; // the 300 s budget, in real steps
 
   const centerX = () => game.player.x + game.player.w / 2;
@@ -261,9 +260,14 @@ function run(seed, verbose = false) {
         phase = 'climb';
       }
     } else if (phase === 'climb') {
-      // Walk right along the vault floor, up the permanent stair, into the shrine.
+      // Walk right along the vault floor, up the permanent stair, into the shrine bay,
+      // stopping left of the notch so the support can be built at arm's length.
       const shrine = world.shrine;
-      if (centerX() < shrine.socketX + 0.3) {
+      // A shaft dug above the shrine drops the climber on the arch roof. Keep walking
+      // until they are down on the deck (through the notch or off the arch), because the
+      // support column has to be built from the platform, not from the roof.
+      const aboveDeck = p.y < shrine.platformY - 3;
+      if (aboveDeck || centerX() < shrine.socketX - 1.6) {
         const ahead = Math.floor(p.x + p.w + 0.02);
         const blockA = game.world.get(ahead, feet);
         const blockB = game.world.get(ahead, feet - 1);
@@ -281,17 +285,62 @@ function run(seed, verbose = false) {
           ctrl.move = 1;
         }
       } else {
-        ctrl.move = 0;
-        if (!pickSent) {
-          ctrl.slots = [BELT_KEYSTONE];
-          pickSent = true;
-        }
-        if (game.run.inventory[KEYSTONE] > 0 && reach(shrine.socketX, shrine.socketY)) {
-          aim(shrine.socketX, shrine.socketY);
+        phase = 'build';
+      }
+    } else if (phase === 'build') {
+      // The notch only accepts a keystone with real support beneath it, so raise a
+      // column of beams from the shrine platform up to the cell under the socket,
+      // bottom-up so every block rests on the one below. Legal controls only.
+      const shrine = world.shrine;
+      // Beams first; if earlier bridges used them up, any light block stacks vertically.
+      const stackSlot = (game.run.inventory[BEAM] ?? 0) > 0 ? 0 : 1;
+      const stackId = stackSlot === 0 ? BEAM : GNEISS;
+      ctrl.slots = [stackSlot]; // applied before the next tick's placement
+      const far = centerX() > shrine.socketX - 0.7;
+      const near = centerX() < shrine.socketX - 2.2;
+      if (far || near) {
+        ctrl.move = far ? -1 : 1;
+        const ahead = ctrl.move > 0 ? Math.floor(p.x + p.w + 0.02) : Math.floor(p.x - 0.02);
+        if (p.onGround && (game.world.solid(ahead, feet) || game.world.solid(ahead, feet - 1))) ctrl.jump = true;
+      } else {
+        let row = shrine.platformY - 1;
+        while (row > shrine.socketY + 1 && game.world.get(shrine.socketX, row) !== AIR) row -= 1;
+        const cell = game.world.get(shrine.socketX, row);
+        if (cell === AIR && game.run.selected === stackSlot && (game.run.inventory[stackId] ?? 0) > 0 && reach(shrine.socketX, row)) {
+          aim(shrine.socketX, row);
           ctrl.place = true;
           ctrl.placePressed = true;
-          placeTries += 1;
         }
+        let filled = true;
+        for (let yy = shrine.platformY - 1; yy >= shrine.socketY + 1; yy -= 1) {
+          if (game.world.get(shrine.socketX, yy) === AIR) filled = false;
+        }
+        if (filled) phase = 'keystone';
+      }
+    } else if (phase === 'keystone') {
+      const shrine = world.shrine;
+      // Line up under the notch before reaching for it: after a long walk the body can
+      // coast a little, and the socket sits at the edge of arm's length.
+      const want = shrine.socketX - 1.5;
+      const far = centerX() > want + 0.2;
+      const near = centerX() < want - 0.2;
+      if (far || near) {
+        ctrl.move = far ? -1 : 1;
+        const ahead = ctrl.move > 0 ? Math.floor(p.x + p.w + 0.02) : Math.floor(p.x - 0.02);
+        if (p.onGround && (game.world.solid(ahead, feet) || game.world.solid(ahead, feet - 1))) ctrl.jump = true;
+      } else {
+        ctrl.move = 0;
+      }
+      ctrl.slots = [BELT_KEYSTONE]; // applied before the next tick's placement
+      if (
+        game.run.selected === BELT_KEYSTONE &&
+        game.run.inventory[KEYSTONE] > 0 &&
+        reach(shrine.socketX, shrine.socketY)
+      ) {
+        aim(shrine.socketX, shrine.socketY);
+        ctrl.place = true;
+        ctrl.placePressed = true;
+        placeTries += 1;
       }
     }
 
@@ -314,6 +363,24 @@ function run(seed, verbose = false) {
     crystals: game.run.crystals,
     score: Math.floor(game.run.score),
     placeTries,
+    // How much of the winning build is actually carrying load: placed blocks whose
+    // support distance is within their span. Zero here means the integrity twist was
+    // bypassed, however the run happened to end.
+    supported: game.structure ? game.structure.stableCount() : 0,
+    // Stable player-built blocks inside the shrine bay itself (not the bot's earlier
+    // surface bridges): this is the build the winning path used to skip entirely.
+    shrineSupport: (() => {
+      if (!game.structure) return 0;
+      const sh = game.world.shrine;
+      let n = 0;
+      for (const i of game.structure.placedCells()) {
+        const bx = i % game.world.width;
+        const by = (i / game.world.width) | 0;
+        if (bx < sh.left - 4 || bx > sh.right + 4 || by < sh.socketY || by > sh.platformY) continue;
+        if (!game.structure.isFailing(bx, by)) n += 1;
+      }
+      return n;
+    })(),
   };
 }
 
@@ -327,7 +394,7 @@ for (const seed of list) {
   results.push(r);
   console.log(
     `${r.won ? 'WIN ' : 'LOSS'} seed=${r.seed} time=${r.time.toFixed(1)}s hp=${r.hp}/5 ` +
-      `crystals=${r.crystals}/3 score=${r.score} place_tries=${r.placeTries} mode=${r.mode}`,
+      `crystals=${r.crystals}/3 score=${r.score} supported=${r.supported} shrine_support=${r.shrineSupport} place_tries=${r.placeTries} mode=${r.mode}`,
   );
 }
 console.log(`\n${wins}/${results.length} WIN  ·  under 300s: ${results.filter((r) => r.won && r.time < 300).length}/${results.length}`);
